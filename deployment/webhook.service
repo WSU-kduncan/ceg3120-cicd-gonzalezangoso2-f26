@@ -1,0 +1,18 @@
+[Unit]
+Description=Project 7 Webhook Service
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+SupplementaryGroups=docker
+WorkingDirectory=/home/ubuntu/deployment
+ExecStart=/usr/bin/webhook -hooks /home/ubuntu/deployment/hooks.json -ip 0.0.0.0 -port 9000 -verbose
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
