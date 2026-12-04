@@ -168,4 +168,174 @@ systemctl is-enabled docker
 
 The output confirms that the restart policy is set to `unless-stopped` and Docker is enabled at startup.
 
-The actual reboot test is still pending.
+
+### Reboot Test
+
+I restarted the EC2 instance using:
+
+```bash
+sudo reboot
+```
+
+After reconnecting through SSH, I checked that Docker and the container started automatically.
+
+```bash
+uptime
+docker ps
+systemctl is-active docker
+```
+
+![Container after reboot](images/project7/09-after-reboot.png)
+
+The container retained the same ID, `d96698531b2d`, and was running without having to start it manually. This confirms that the restart policy works correctly.
+
+
+## Part 2 - Listen
+
+### Installing Webhook
+
+I installed webhook on my EC2 instance using:
+
+```bash
+sudo apt install -y webhook
+```
+
+I verified the installation using:
+
+```bash
+webhook -version
+which webhook
+```
+
+The installed version was 2.8.0 and the executable was located at `/usr/bin/webhook`.
+
+### Webhook Configuration
+
+I created a JSON configuration file called `hooks.json` inside the deployment directory.
+
+[Link to hooks.json](deployment/hooks.json)
+
+The hook is called `redeploy` and executes the refresh script located at `/home/ubuntu/deployment/refresh.sh`.
+
+The webhook listens on port 9000 and uses the following endpoint:
+
+http://100.63.21.56:9000/hooks/redeploy
+
+### Trigger Rules and Security
+
+I configured several trigger rules to make sure that the refresh script is only executed when the correct request is received.
+
+The following conditions must be satisfied:
+
+- The request must have a valid HMAC-SHA256 signature.
+- The GitHub event must be `workflow_run`.
+- The action must be `completed`.
+- The workflow conclusion must be `success`.
+- The workflow name must be `Docker Image CI`.
+
+I generated a random secret using OpenSSL:
+
+```bash
+openssl rand -hex 32 > ~/.project7-webhook-secret
+chmod 600 ~/.project7-webhook-secret
+```
+
+The actual secret is stored on the EC2 instance and is not included in the GitHub repository. The repository version of hooks.json contains a placeholder instead.
+
+### Configuring Webhook as a Service
+
+I created a systemd service to keep webhook running in the background and start it automatically when the EC2 instance boots.
+
+[Link to webhook.service](deployment/webhook.service)
+
+The service runs as the ubuntu user and has access to the Docker group. It depends on Docker and is configured to restart if it fails.
+
+I installed and enabled the service using:
+
+```bash
+sudo systemctl disable --now webhook
+sudo install -m 644 ~/deployment/webhook.service /etc/systemd/system/webhook.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now webhook
+```
+
+I checked the webhook logs using:
+
+```bash
+sudo journalctl -u webhook -b --no-pager -n 20
+```
+
+![Hook loaded](images/project7/10-hook-loaded.png)
+
+The logs show that the redeploy hook was successfully loaded and was listening on port 9000.
+
+I also checked the service status:
+
+```bash
+systemctl status webhook --no-pager
+```
+
+![Webhook service](images/project7/11-webhook-service.png)
+
+The service was active and enabled.
+
+### Webhook Reboot Test
+
+After restarting the EC2 instance, I verified that webhook started automatically without any manual intervention.
+
+```bash
+uptime
+systemctl status webhook --no-pager
+```
+
+![Webhook after reboot](images/project7/12-service-after-reboot.png)
+
+The service was active and the redeploy hook was loaded successfully after the reboot.
+
+### Testing an Unauthorized Request
+
+I sent a POST request from my Mac without including an authentication signature.
+
+```bash
+curl -i -X POST http://100.63.21.56:9000/hooks/redeploy -H "Content-Type: application/json" -d '{}'
+```
+
+![Rejected request](images/project7/13-webhook-rejected.png)
+
+The server returned HTTP 403 Forbidden because the trigger rules were not satisfied.
+
+I checked the container and webhook logs to verify that the refresh script was not executed.
+
+![Rejected request logs](images/project7/14-webhook-rejected-logs.png)
+
+The container ID remained `d96698531b2d`, confirming that the unauthorized request did not replace the container.
+
+### Testing an Authorized Request
+
+I created a test JSON payload simulating a successful GitHub Actions workflow.
+
+```bash
+payload='{"action":"completed","workflow_run":{"conclusion":"success","name":"Docker Image CI"}}'
+```
+
+I generated an HMAC-SHA256 signature using Python and the secret stored on my EC2 instance.
+
+I then sent the signed request to the local webhook endpoint:
+
+```bash
+curl -i -X POST http://127.0.0.1:9000/hooks/redeploy -H "Content-Type: application/json" -H "X-GitHub-Event: workflow_run" -H "X-Hub-Signature-256: sha256=$signature" -d "$payload"
+```
+
+![Accepted request](images/project7/15-webhook-accepted.png)
+
+The webhook returned HTTP 200 OK with the message "Deployment triggered".
+
+I checked the running container and webhook logs again.
+
+![Successful webhook execution](images/project7/16-webhook-accepted-logs.png)
+
+The logs confirmed that refresh.sh was executed successfully. The container ID changed from `d96698531b2d` to `8cb1ec60ecf1`.
+
+This demonstrates that the webhook can reject unauthorized requests and automatically replace the container when a valid request is received.
+
+This test was performed locally on the EC2 instance. The actual GitHub webhook integration will be configured and tested in Part 3.
