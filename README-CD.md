@@ -339,3 +339,150 @@ The logs confirmed that refresh.sh was executed successfully. The container ID c
 This demonstrates that the webhook can reject unauthorized requests and automatically replace the container when a valid request is received.
 
 This test was performed locally on the EC2 instance. The actual GitHub webhook integration will be configured and tested in Part 3.
+
+
+## Part 3 - Send a Payload
+
+### Configuring the GitHub Webhook
+
+I configured a webhook in my GitHub repository by going to Settings > Webhooks > Add webhook.
+
+I used the following configuration:
+
+| Setting | Value |
+| --- | --- |
+| Payload URL | http://100.63.21.56:9000/hooks/redeploy |
+| Content type | application/json |
+| Secret | Secret generated on the EC2 instance |
+| Event | Workflow runs |
+| Active | Yes |
+
+I used the same secret that was configured in the hooks.json file on the EC2 instance. The actual secret is not included in the repository for security reasons.
+
+I selected the Workflow runs event because I wanted the deployment to happen only after the Docker Image CI workflow completed successfully.
+
+The initial ping request returned HTTP 403 because it did not satisfy the trigger rules. This was expected.
+
+### Updating the Website
+
+To test continuous deployment, I modified the index.html file in the web-content directory.
+
+[Link to index.html](web-content/index.html)
+
+I changed the website title from Project 6 to Project 7, updated the project description, and added information about version 1.2.0 and continuous deployment.
+
+I committed and pushed these changes to GitHub:
+
+```bash
+git add web-content/index.html
+git commit -m "Update website for Project 7 continuous deployment"
+git push origin main
+```
+
+### Creating a New Version
+
+I created a new Git tag using semantic versioning.
+
+```bash
+git tag -a v1.2.0 -m "Version 1.2.0 - Continuous Deployment"
+git push origin v1.2.0
+```
+
+Pushing the new tag triggered the GitHub Actions workflow that was originally configured in Project 6.
+
+[Link to GitHub Actions workflow](.github/workflows/docker-publish.yml)
+
+### GitHub Actions
+
+The Docker Image CI workflow built the new Docker image and published it to Docker Hub.
+
+The workflow completed successfully in 38 seconds.
+
+![Successful GitHub Actions workflow](images/project7/17-github-actions-success.png)
+
+### GitHub Webhook Deliveries
+
+After the workflow was triggered, GitHub sent several webhook requests to my EC2 instance.
+
+![GitHub webhook deliveries](images/project7/18-github-webhook-deliveries.png)
+
+The results were:
+
+| Event | HTTP Response |
+| --- | --- |
+| ping | 403 Forbidden |
+| workflow_run.requested | 403 Forbidden |
+| workflow_run.in_progress | 403 Forbidden |
+| workflow_run.completed | 200 OK |
+
+The requested and in_progress events were rejected because the workflow had not completed successfully yet.
+
+The completed event satisfied all the trigger rules and returned HTTP 200 with the message "Deployment triggered".
+
+![Successful webhook response](images/project7/19-webhook-success-response.png)
+
+This confirms that GitHub was able to communicate with the webhook running on my EC2 instance.
+
+### Docker Hub
+
+I checked my Docker Hub repository to verify that the new image was published.
+
+[Link to Docker Hub repository](https://hub.docker.com/r/ignaciooga/ceg3120-site/tags)
+
+The following tags were updated:
+
+- latest
+- 1
+- 1.2
+
+![Updated Docker Hub tags](images/project7/20-dockerhub-v1-2-tags.png)
+
+The latest tag is the one used by my refresh script to download the newest version of the website.
+
+### Automatic Deployment on AWS
+
+I checked the running container and the Docker image on my EC2 instance using:
+
+```bash
+docker ps
+docker images
+```
+
+I also checked the webhook logs:
+
+```bash
+sudo journalctl -u webhook --since "2026-12-04 22:55:00 UTC" --until "2026-12-04 23:06:25 UTC" --no-pager
+```
+
+![Automatic deployment logs](images/project7/21-automatic-deployment-logs.png)
+
+The logs show that the webhook received the successful workflow notification and automatically executed the refresh.sh script.
+
+The script stopped and removed the previous container, downloaded the updated image from Docker Hub, and started a new container.
+
+The container IDs before and after the automatic deployment were:
+
+| Container | ID |
+| --- | --- |
+| Previous container | 8cb1ec60ecf1 |
+| New container | 1e01326b50ee |
+
+The change in container ID and the webhook logs confirm that the deployment was executed automatically.
+
+My AWS Academy Learner Lab session expired after the deployment. When I restarted the lab and connected through SSH again, the new container was still available and had started automatically.
+
+### Verifying the Updated Website
+
+Finally, I opened the website in my browser using the Elastic IP address of my EC2 instance.
+
+http://100.63.21.56/index.html
+
+![Website after automatic deployment](images/project7/22-website-after-deployment.png)
+
+The website displayed the new Project 7 title and version 1.2.0.
+
+I did not manually execute the refresh script, pull the new Docker image, or replace the container after publishing the new Git tag.
+
+This confirms that the continuous deployment process worked successfully, from pushing a new version to GitHub to displaying the updated website on AWS.
+
+For this project, I used HTTP for the webhook connection. The HMAC-SHA256 signature provides authentication and integrity verification, but HTTPS would be preferable in a production environment.
