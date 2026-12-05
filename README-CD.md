@@ -324,7 +324,15 @@ openssl rand -hex 32 > ~/.project7-webhook-secret
 chmod 600 ~/.project7-webhook-secret
 ```
 
+I replaced the placeholder in the EC2 copy of hooks.json with the generated secret:
+
+```bash
+chmod 600 ~/deployment/hooks.json
+sed -i "s/REPLACE_WITH_SECRET/$(cat ~/.project7-webhook-secret)/g" ~/deployment/hooks.json
+```
+
 The actual secret is stored on the EC2 instance and is not included in the GitHub repository. The repository version of hooks.json contains a placeholder instead.
+
 
 ### Configuring Webhook as a Service
 
@@ -404,6 +412,10 @@ payload='{"action":"completed","workflow_run":{"conclusion":"success","name":"Do
 
 I generated an HMAC-SHA256 signature using Python and the secret stored on my EC2 instance.
 
+```bash
+signature=$(python3 -c 'import hmac, hashlib, pathlib, sys; print(hmac.new(pathlib.Path.home().joinpath(".project7-webhook-secret").read_text().strip().encode(), sys.argv[1].encode(), hashlib.sha256).hexdigest())' "$payload")
+```
+
 I then sent the signed request to the local webhook endpoint:
 
 ```bash
@@ -422,7 +434,7 @@ The logs confirmed that refresh.sh was executed successfully. The container ID c
 
 This demonstrates that the webhook can reject unauthorized requests and automatically replace the container when a valid request is received.
 
-This test was performed locally on the EC2 instance. The actual GitHub webhook integration will be configured and tested in Part 3.
+This test was performed locally on the EC2 instance. The actual GitHub webhook integration was then configured and tested in Part 3.
 
 
 ## Part 3 - Send a Payload
