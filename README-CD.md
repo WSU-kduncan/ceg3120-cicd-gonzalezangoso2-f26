@@ -1,5 +1,89 @@
 # Project 7 - Continuous Deployment
 
+## Continuous Deployment Project Overview
+
+### Project Goal
+
+The goal of this project is to extend the continuous integration pipeline developed in Project 6 by implementing continuous deployment.
+
+When a new version of the website is published using a Git tag, GitHub Actions builds a new Docker image and pushes it to Docker Hub. Once the workflow completes successfully, GitHub sends a webhook notification to the EC2 instance.
+
+The EC2 instance receives and validates the request before executing a Bash script that replaces the running container with a container using the latest image.
+
+This allows the website to be updated automatically without having to manually connect to the server and restart the container.
+
+### Tools Used
+
+| Tool | Purpose |
+| --- | --- |
+| Git | Version control and semantic versioning using tags. |
+| GitHub | Stores the source code and project files. |
+| GitHub Actions | Automatically builds and publishes Docker images. |
+| Docker Hub | Stores and distributes Docker images. |
+| AWS EC2 | Hosts the website and the webhook listener. |
+| Ubuntu | Operating system used on the EC2 instance. |
+| Docker | Runs the website inside a container. |
+| Bash | Automates the container refresh process. |
+| Webhook | Receives and validates GitHub notifications. |
+| systemd | Keeps the webhook service running and starts it automatically. |
+| OpenSSL | Generates the shared webhook secret. |
+| Python | Generates the HMAC signature for local testing. |
+| Visual Studio Code | Used to edit the source code and project documentation. |
+
+
+### Continuous Deployment Diagram
+
+```mermaid
+flowchart TD
+    A[Developer pushes Git tag v1.2.0]
+
+    subgraph GitHub
+        B[GitHub repository]
+        C[GitHub Actions builds Docker image]
+        D[Workflow completes successfully]
+        B --> C
+    end
+
+    subgraph DockerHub[Docker Hub]
+        E[Publish Docker image]
+        F[Tags: latest, 1, 1.2]
+        E --> F
+    end
+
+    subgraph AWS[AWS EC2 Instance]
+        G[Webhook listener - Port 9000]
+        H{Valid signature and event?}
+        I[Execute refresh.sh]
+        J[Stop and remove old container]
+        K[Pull latest Docker image]
+        L[Start new container]
+        M[Reject request - HTTP 403]
+
+        G --> H
+        H -->|Yes| I
+        H -->|No| M
+        I --> J
+        J --> K
+        K --> L
+    end
+
+    A --> B
+    C --> E
+    E --> D
+    D -->|Signed JSON payload| G
+    F --> K
+    L -->|HTTP Port 80| N[Updated website - Version 1.2.0]
+```
+
+The diagram shows how the continuous integration and continuous deployment processes are connected. GitHub Actions builds and publishes the Docker image, while the webhook notifies the EC2 instance when the workflow has completed successfully.
+
+The EC2 instance validates the request and executes the refresh script, which replaces the old container with a new container running the latest version of the website.
+
+### Project Status
+
+The continuous deployment pipeline is working successfully. I tested manual container refresh, automatic service startup, webhook authentication, and automatic deployment from GitHub to AWS.
+
+
 ## Part 1 - Script a Refresh
 
 ### EC2 Instance Details
@@ -486,3 +570,81 @@ I did not manually execute the refresh script, pull the new Docker image, or rep
 This confirms that the continuous deployment process worked successfully, from pushing a new version to GitHub to displaying the updated website on AWS.
 
 For this project, I used HTTP for the webhook connection. The HMAC-SHA256 signature provides authentication and integrity verification, but HTTPS would be preferable in a production environment.
+
+
+### GitHub Webhooks vs. Docker Hub Webhooks
+
+Both GitHub and Docker Hub provide webhooks that can be used to automate continuous deployment. However, they are triggered by different events.
+
+| Feature | GitHub Webhooks | Docker Hub Webhooks |
+| --- | --- | --- |
+| Trigger | GitHub repository or workflow events. | A Docker image is pushed to a repository. |
+| Pipeline stage | Can notify the server after GitHub Actions completes successfully. | Notifies the server when an image is pushed to Docker Hub. |
+| Payload | Contains information about the GitHub event and workflow. | Contains information about the Docker repository and image tag. |
+| Authentication | Supports a shared secret and HMAC-SHA256 signature validation. | The official documentation does not describe an equivalent built-in HMAC signature. Additional security measures would be needed. |
+| Configuration | GitHub repository settings. | Docker Hub repository settings. |
+
+I considered using the GitHub push event, but this event could trigger the deployment before GitHub Actions finishes building and publishing the new Docker image.
+
+A Docker Hub webhook would also be a possible solution because it sends a notification when a new image is pushed. However, additional filtering would be necessary to make sure that the correct image tag triggers the deployment.
+
+For this project, I chose GitHub webhooks with the workflow_run event because I can verify that the Docker Image CI workflow has completed successfully before updating the container.
+
+I also preferred GitHub webhooks because they support HMAC-SHA256 signature validation using a shared secret.
+
+The EC2 security group restricts access to port 9000 to the GitHub webhook IP ranges and my IP address for testing. The hook rules provide an additional layer of security by validating the signature and workflow information.
+
+My tests confirmed that requests without a valid signature were rejected and that a successful GitHub workflow triggered the automatic deployment.
+
+#### References
+
+- [GitHub - Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
+- [GitHub - Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+- [Docker Hub - Webhooks](https://docs.docker.com/docker-hub/repos/manage/webhooks/)
+
+
+## Resources
+
+### Technical Documentation
+
+- [AWS - Amazon EC2 User Guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/concepts.html) - Reference for EC2 instances, Elastic IP addresses, and security groups.
+
+- [Docker - Docker run](https://docs.docker.com/reference/cli/docker/container/run/) - Reference for container execution, port mapping, detached mode, and restart policies.
+
+- [Docker - Docker pull](https://docs.docker.com/reference/cli/docker/image/pull/) - Reference for downloading updated Docker images.
+
+- [Webhook - GitHub Repository](https://github.com/adnanh/webhook) - Reference for installing and configuring the webhook listener.
+
+- [Webhook - Hook Rules](https://github.com/adnanh/webhook/blob/master/docs/Hook-Rules.md) - Reference for configuring authentication and trigger rules in hooks.json.
+
+- [GitHub - Creating webhooks](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks) - Reference for configuring the GitHub webhook.
+
+- [GitHub - Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) - Reference for HMAC-SHA256 signature validation.
+
+- [GitHub - Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads) - Reference for selecting and filtering workflow_run events.
+
+- [GitHub - Viewing webhook deliveries](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries) - Reference for checking successful and rejected webhook requests.
+
+- [GitHub Webhook IP Addresses](https://api.github.com/meta) - Used to obtain the IP ranges allowed to access port 9000.
+
+- [Docker Hub - Webhooks](https://docs.docker.com/docker-hub/repos/manage/webhooks/) - Reference for comparing Docker Hub webhooks with GitHub webhooks.
+
+- [Linux Handbook - Creating a systemd service](https://linuxhandbook.com/create-systemd-services/) - Reference for configuring webhook as a persistent system service.
+
+- [Mermaid Documentation](https://mermaid.js.org/) - Reference for the continuous deployment diagram.
+
+
+### AI Assistance
+
+I used ChatGPT as a support tool during this project for configuration, troubleshooting, scripting, and documentation related to continuous deployment. It also provided implementation suggestions and assisted me with the Mermaid diagram.
+
+Some examples of my prompts, translated and summarized from Spanish, are:
+
+- Why is my webhook returning HTTP 403 Forbidden?
+- How can I configure the webhook service to start automatically after rebooting the EC2 instance?
+- How can I verify that the webhook has executed the refresh script successfully?
+- How can I verify that the new website version was deployed automatically?
+- Help me organize my README and explain the continuous deployment process clearly in English.
+- Compare my project documentation with the Project 7 rubric and tell me what is missing.
+
+I configured the AWS instance, executed the commands, tested the webhook and automatic deployment, and verified the results myself. I included screenshots as evidence of the implementation and testing process.
