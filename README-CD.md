@@ -317,6 +317,24 @@ The following conditions must be satisfied:
 - The workflow conclusion must be `success`.
 - The workflow name must be `Docker Image CI`.
 
+#### Relationship between hook rules and GitHub payloads
+
+Each rule in `hooks.json` checks a specific field from the request sent by GitHub. The first two rules check the headers, while the other three check the JSON payload.
+
+| Field | Source | Expected value | Purpose |
+| --- | --- | --- | --- |
+| `X-Hub-Signature-256` | Header | Valid HMAC-SHA256 signature | Verifies the signature using the shared secret. |
+| `X-GitHub-Event` | Header | `workflow_run` | Checks that the event is related to a GitHub Actions workflow run. |
+| `action` | Payload | `completed` | Makes sure the workflow has finished. |
+| `workflow_run.conclusion` | Payload | `success` | Makes sure the workflow finished successfully. |
+| `workflow_run.name` | Payload | `Docker Image CI` | Checks that the workflow is the one that builds and publishes my Docker image. |
+
+Checking `completed` alone is not enough because a workflow can finish with an error. That is why I also check that its conclusion is `success`.
+
+I used `and` in my hook configuration because all five conditions must be satisfied before `refresh.sh` is executed. If any condition is not satisfied, webhook returns HTTP 403 and does not execute the script.
+
+These fields can be checked in GitHub under Settings > Webhooks > Recent Deliveries > Request.
+
 I generated a random secret using OpenSSL:
 
 ```bash
@@ -518,6 +536,32 @@ The completed event satisfied all the trigger rules and returned HTTP 200 with t
 ![Successful webhook response](images/project7/19-webhook-success-response.png)
 
 This confirms that GitHub was able to communicate with the webhook running on my EC2 instance.
+
+#### Checking the payload fields
+
+During my Project 7 demonstration, I checked how the rules in `hooks.json` matched the information received from GitHub.
+
+The following is a shortened extract of the payload received after pushing the `v1.2.2` tag:
+
+```json
+{
+    "action": "completed",
+    "workflow_run": {
+        "name": "Docker Image CI",
+        "head_branch": "v1.2.2",
+        "status": "completed",
+        "conclusion": "success"
+    }
+}
+```
+
+The `action`, `workflow_run.conclusion`, and `workflow_run.name` fields match the values required in my hook configuration.
+
+The other two rules check `X-GitHub-Event` and `X-Hub-Signature-256` in the request headers instead of the JSON payload.
+
+The `head_branch` field identifies the version used for this test, but it is not one of my trigger rules.
+
+When all five rules are satisfied, webhook executes `refresh.sh` to update the running container.
 
 ### Docker Hub
 
